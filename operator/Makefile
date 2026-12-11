@@ -85,7 +85,7 @@ endef
 # Escape dots so grep treats VERSION as a literal (0.4.0 must not match 0x4y0).
 VERSION_RE := $(subst .,\.,$(VERSION))
 GO_VERSION_RE := $(subst .,\.,$(GO_VERSION))
-# Go minor (1.26 from 1.26.6) for the CI builder image tag (golang-1.26-...).
+# Go minor (1.26 from 1.26.12) for the CI builder image tag (golang-1.26-...).
 # Take the first two dotted components explicitly. `basename` only gave the
 # right answer because go.mod spells a full patch version, and it stops at the
 # last dot: a legal `go 1.27` directive would yield `1`, and every builder-tag
