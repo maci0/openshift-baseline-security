@@ -66,7 +66,6 @@ import { checkResultHref, machineConfigPoolHref } from '../links';
 import {
   addWaiverPatch,
   removeWaiverPatch,
-  resourceVersionTest,
   WAIVER_ATTRIBUTION_MAX_LEN,
   WAIVER_REASON_MAX_LEN,
 } from '../patches';
@@ -93,7 +92,7 @@ import {
   formatLocalDate,
   localDateInputValue,
 } from '../dates';
-import { compareForDisplay } from '../text';
+import { bidiIsolate, compareForDisplay } from '../text';
 import { FILTER_FIELD_MIN_WIDTH, WAIVER_FIELD_MIN_WIDTH } from '../layout';
 import {
   activeWaivedNames,
@@ -102,6 +101,7 @@ import {
 } from '../waivers';
 import BaselineNotConfigured from './BaselineNotConfigured';
 import BaselineUnavailable from './BaselineUnavailable';
+import ScanningDisabledHint from './ScanningDisabled';
 import ConsoleLink from './ConsoleLink';
 import { withDisabledTip } from './DisabledTip';
 import { restoreFocus } from './focus';
@@ -294,7 +294,11 @@ const ResultsTab: React.FC<{
       await k8sPatch({
         model: ClusterBaselineModel,
         resource: baseline,
-        data: [...resourceVersionTest(baseline.metadata.resourceVersion), ...data],
+        // Every waiver builder carries its own resourceVersion test, so this
+        // sends the ops exactly as built. Prepending a second guard here used
+        // to be what kept a repeated submit from clobbering the list; the
+        // builders own that now, and patchWaivers has no way to widen it.
+        data,
       });
       // Success path bypasses the busy guard on closeModal.
       resetWaiverForm();
@@ -397,7 +401,7 @@ const ResultsTab: React.FC<{
   }, [loaded, resultsError, waiversKey, results]);
 
   const removeWaiverByIndex = (index: number, name: string, successMsg?: string) => {
-    const data = removeWaiverPatch(index, name);
+    const data = removeWaiverPatch(index, name, baseline?.metadata.resourceVersion);
     if (!data.length) {
       setWaiveError(t('Failed to remove waiver.'));
       return;
@@ -487,14 +491,18 @@ const ResultsTab: React.FC<{
       setWaiveError(t('Expiry or review date is invalid. Use a valid calendar date.'));
       return;
     }
-    const data = addWaiverPatch(waivers, {
-      name: selectedLive.metadata.name,
-      reason: waiveReason.trim(),
-      requestedBy: waiveRequestedBy.trim(),
-      approvedBy: waiveApprovedBy.trim(),
-      expiresAt,
-      reviewBy,
-    });
+    const data = addWaiverPatch(
+      waivers,
+      {
+        name: selectedLive.metadata.name,
+        reason: waiveReason.trim(),
+        requestedBy: waiveRequestedBy.trim(),
+        approvedBy: waiveApprovedBy.trim(),
+        expiresAt,
+        reviewBy,
+      },
+      baseline?.metadata.resourceVersion,
+    );
     // Empty patch is client-side MaxLength/name validation: surface it so
     // over-long fields are not a silent no-op.
     if (!data.length) {
@@ -635,7 +643,11 @@ const ResultsTab: React.FC<{
               variant="link"
               isInline
               title={title}
-              aria-label={t('View details for {{title}}', { title })}
+              // Isolate the title inside the label: an attribute has no dir of
+              // its own, so an RTL check title (untrusted CO text) is an
+              // unisolated run in an LTR sentence and the words around it
+              // reorder for anyone reading the label as plain text.
+              aria-label={t('View details for {{title}}', { title: bidiIsolate(title) })}
               onClick={(e) => {
                 returnFocusRef.current = e.currentTarget;
                 setWaiveSuccess(null);
@@ -833,10 +845,7 @@ const ResultsTab: React.FC<{
         >
           <EmptyStateBody>
             {noScanning ? (
-              <>
-                {t('No profiles are selected. Enable a profile to resume scanning.')}{' '}
-                <ConsoleLink href="/baseline-security/profiles">{t('Go to Profiles')}</ConsoleLink>
-              </>
+              <ScanningDisabledHint />
             ) : (
               t(
                 'Results appear after a scan completes. The first scan starts automatically; use Rescan now above to run one sooner.',
@@ -1045,10 +1054,14 @@ const ResultsTab: React.FC<{
                           </>
                         )}
                       </Content>
+                      {/* Same scroll wrapper the Remediations table uses: a node
+                          name is untrusted CR text, and inside a fixed-width
+                          modal it pushed the table past the dialog edge on a
+                          narrow viewport instead of wrapping or scrolling. */}
+                      <div style={{ overflowX: 'auto', marginBottom: 'var(--pf-t--global--spacer--md)' }}>
                       <Table
                         variant="compact"
                         aria-label={t('Per-node results')}
-                        style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}
                       >
                         <Thead>
                           <Tr>
@@ -1092,6 +1105,7 @@ const ResultsTab: React.FC<{
                           )}
                         </Tbody>
                       </Table>
+                      </div>
                     </>
                   );
                 })()}

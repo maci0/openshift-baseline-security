@@ -466,9 +466,15 @@ const ProfilesTab: React.FC<{
   // the base profile and disabled rules from its spec.
   const openEdit = async (name: string, trigger: HTMLElement | null) => {
     if (pendingRef.current) return;
-    // Same gate the Edit control carries: the save path is a k8sUpdate on the
-    // TailoredProfile, so a denied review must not fetch and pre-fill it.
-    if (!canUpdate) return;
+    // Same chokepoint every write goes through: the save path is a k8sUpdate on
+    // the TailoredProfile, so a denied review must not fetch and pre-fill it.
+    // updateGate carries the baseline-patch half the Edit control carries too.
+    // Every sibling write path (createTailored, unbindTailored) reports a denied
+    // gate; a silent return made Edit a dead click.
+    if (!mayWrite(updateGate)) {
+      setError(t('You do not have permission to edit the baseline.'));
+      return;
+    }
     // Bumped only on the path that actually fetches, so a click refused by the
     // guards above cannot cancel an in-flight load and leave nothing open.
     editSeq.current += 1;
@@ -1146,6 +1152,17 @@ const ProfilesTab: React.FC<{
           </Button>
         </ModalFooter>
       </Modal>
+      {/* Heading like the tailored section below: two sibling card galleries
+          with only one of them titled left the first grid unlabelled, so a
+          reader landing mid-page could not tell what the cards were. */}
+      <Title headingLevel="h2" size="lg">
+        {t('Compliance profiles')}
+      </Title>
+      <Content component="p" style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+        {t(
+          'These profiles are available to scan. Enable one to include its checks in scans; the Compliance Operator runs the checks.',
+        )}
+      </Content>
       <Gallery hasGutter minWidths={{ default: PROFILE_CARD_MIN_WIDTH }}>
         {PROFILE_KEYS.map((key) => {
           const info = PROFILE_INFO[key];

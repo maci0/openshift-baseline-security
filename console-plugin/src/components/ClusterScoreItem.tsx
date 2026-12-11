@@ -5,6 +5,7 @@ import { formatCount } from '../dates';
 import { ClusterBaseline, ClusterBaselineGVK } from '../models';
 import { clusterScore, scoreColor } from '../scoring';
 import ConsoleLink from './ConsoleLink';
+import { AbsentValue } from './ScreenReaderOnly';
 
 // Module-level so every render passes the same watch options object. A literal
 // built in the component body is a new reference on each render, and the SDK
@@ -39,8 +40,8 @@ const ClusterScoreItem: React.FC = () => {
   }
   if (!loaded) {
     return (
-      <span aria-busy="true" aria-label={t('Loading compliance data')}>
-        —
+      <span aria-busy="true">
+        <AbsentValue label={t('Loading compliance data')} />
       </span>
     );
   }
