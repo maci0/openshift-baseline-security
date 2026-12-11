@@ -147,16 +147,16 @@ quantity_bytes() {
 			sub(/[A-Za-z]+$/, "", num)
 			unit = substr(q, length(num) + 1)
 			sub(/[Bb]$/, "", unit)
-			mul = (unit == "" ? 1 :
-				unit == "k" ? 1000 :
-				unit == "M" ? 1000000 :
-				unit == "G" ? 1000000000 :
-				unit == "T" ? 1000000000000 :
-				unit == "Ki" ? 1024 :
-				unit == "Mi" ? 1048576 :
-				unit == "Gi" ? 1073741824 :
-				unit == "Ti" ? 1099511627776 : 0)
-			printf "%.0f\n", num * mul
+			scale[""] = 1
+			scale["k"] = 1000
+			scale["M"] = 1000000
+			scale["G"] = 1000000000
+			scale["T"] = 1000000000000
+			scale["Ki"] = 1024
+			scale["Mi"] = 1048576
+			scale["Gi"] = 1073741824
+			scale["Ti"] = 1099511627776
+			printf "%.0f\n", num * scale[unit]
 		}'
 }
 

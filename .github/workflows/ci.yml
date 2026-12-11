@@ -107,7 +107,7 @@ jobs:
   # host. Without this lane those claims are asserted and never tested, and the
   # ubuntu-only jobs cannot see a regression introduced here.
   portability:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       GOFLAGS: -mod=readonly
@@ -128,7 +128,7 @@ jobs:
       # on PATH until the opt prefix is added.
       #
       # shellcheck is installed rather than assumed: the ubuntu-24.04 image still
-      # preinstalls it, the macos-14 image no longer does, and `make lint-shell`
+      # preinstalls it, the macos-15 image no longer does, and `make lint-shell`
       # refuses to run without it, which failed this job after `make test`.
       - name: install gmake and shellcheck
         run: |
