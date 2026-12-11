@@ -10,55 +10,53 @@ import { trimGoSpace } from './text';
 // array append). It exists so a test can assert what a SECOND execution does
 // to a document instead of asserting only the op list: the whole-point failure
 // mode is a patch that looks right and silently replaces a list.
-type Doc = { [key: string]: unknown };
-
-const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
-
-const readPointer = (doc: Doc, path: string): unknown => {
-  let cur: unknown = doc;
-  for (const raw of path.split('/').slice(1)) {
-    const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
-    if (cur == null || typeof cur !== 'object') {
-      throw new Error(`path ${path} does not resolve`);
-    }
-    cur = (cur as Record<string, unknown>)[key];
-  }
-  return cur;
+type Doc = {
+  metadata: { resourceVersion: string; annotations?: Record<string, string> };
+  spec: { waivers?: { name: string; reason?: string }[] };
 };
 
-const writePointer = (doc: Doc, path: string, value: unknown): void => {
-  const keys = path.split('/').slice(1).map((k) => k.replace(/~1/g, '/').replace(/~0/g, '~'));
-  const last = keys.pop();
-  if (last == null) throw new Error('empty pointer');
-  let cur: unknown = doc;
-  for (const key of keys) {
-    if (cur == null || typeof cur !== 'object') {
-      throw new Error(`path ${path} does not resolve`);
-    }
-    cur = (cur as Record<string, unknown>)[key];
+type DocValue = string | number | boolean | null | undefined | DocObject | DocValue[];
+type DocObject = { [key: string]: DocValue };
+
+const isContainer = (value: DocValue): value is DocObject | DocValue[] =>
+  value != null && typeof value === 'object';
+
+const clone = <T,>(v: T): T => {
+  // SAFETY: the patch fixtures contain JSON data, which retains its shape after cloning.
+  return JSON.parse(JSON.stringify(v)) as T;
+};
+
+const pointerParts = (path: string): string[] =>
+  path.split('/').slice(1).map((key) => key.replace(/~1/g, '/').replace(/~0/g, '~'));
+
+const readPointer = (doc: Doc, path: string): DocValue => {
+  let current: DocValue = doc;
+  for (const key of pointerParts(path)) {
+    if (!isContainer(current)) throw new Error(`path ${path} does not resolve`);
+    current = Array.isArray(current) ? current[Number(key)] : current[key];
   }
-  if (cur == null || typeof cur !== 'object') {
-    throw new Error(`path ${path} does not resolve`);
-  }
-  (cur as Record<string, unknown>)[last] = value;
+  return current;
+};
+
+const pointerParent = (doc: Doc, path: string) => {
+  const slash = path.lastIndexOf('/');
+  const key = pointerParts(path.slice(slash))[0];
+  if (key == null) throw new Error('empty pointer');
+  const parent = readPointer(doc, path.slice(0, slash));
+  if (!isContainer(parent)) throw new Error(`path ${path} does not resolve`);
+  return { parent, key };
+};
+
+const writePointer = (doc: Doc, path: string, value: DocValue): void => {
+  const { parent, key } = pointerParent(doc, path);
+  if (Array.isArray(parent)) parent[Number(key)] = value;
+  else parent[key] = value;
 };
 
 const removePointer = (doc: Doc, path: string): void => {
-  const keys = path.split('/').slice(1).map((k) => k.replace(/~1/g, '/').replace(/~0/g, '~'));
-  const last = keys.pop();
-  if (last == null) throw new Error('empty pointer');
-  let cur: unknown = doc;
-  for (const key of keys) {
-    if (cur == null || typeof cur !== 'object') {
-      throw new Error(`path ${path} does not resolve`);
-    }
-    cur = (cur as Record<string, unknown>)[key];
-  }
-  if (Array.isArray(cur) && last !== '-') {
-    cur.splice(Number(last), 1);
-  } else if (cur != null && typeof cur === 'object') {
-    delete (cur as Record<string, unknown>)[last];
-  }
+  const { parent, key } = pointerParent(doc, path);
+  if (Array.isArray(parent) && key !== '-') parent.splice(Number(key), 1);
+  else if (!Array.isArray(parent)) delete parent[key];
 };
 
 // applyOps returns the patched document, or throws the way the apiserver rejects
@@ -67,6 +65,8 @@ const removePointer = (doc: Doc, path: string): void => {
 const applyOps = (doc: Doc, ops: PatchOp[]): Doc => {
   const next = clone(doc);
   for (const op of ops) {
+    // SAFETY: the patch builders emit only JSON-compatible values.
+    const value = op.value as DocValue;
     switch (op.op) {
       case 'test':
         if (JSON.stringify(readPointer(next, op.path)) !== JSON.stringify(op.value)) {
@@ -77,13 +77,13 @@ const applyOps = (doc: Doc, ops: PatchOp[]): Doc => {
         if (op.path.endsWith('/-')) {
           const arr = readPointer(next, op.path.slice(0, -2));
           if (!Array.isArray(arr)) throw new Error(`${op.path} parent is not an array`);
-          arr.push(op.value);
+          arr.push(value);
         } else {
-          writePointer(next, op.path, op.value);
+          writePointer(next, op.path, value);
         }
         break;
       case 'replace':
-        writePointer(next, op.path, op.value);
+        writePointer(next, op.path, value);
         break;
       case 'remove':
         removePointer(next, op.path);
@@ -93,7 +93,7 @@ const applyOps = (doc: Doc, ops: PatchOp[]): Doc => {
   return next;
 };
 
-const newDoc = (resourceVersion: string): Doc => ({
+const newDoc = (resourceVersion: string) => ({
   metadata: { resourceVersion, annotations: undefined },
   spec: {},
 });
@@ -496,7 +496,7 @@ describe('repeated execution', () => {
     // built from the same (now stale) snapshot reaches the same branch.
     const first = newDoc(RV);
     const afterFirst = applyOps(first, addWaiverPatch(undefined, { name: 'chk-a' }, RV));
-    expect((afterFirst.spec as { waivers: { name: string }[] }).waivers).toEqual([
+    expect(afterFirst.spec.waivers).toEqual([
       { name: 'chk-a' },
     ]);
     // The apiserver bumped resourceVersion on the first write.
@@ -505,7 +505,7 @@ describe('repeated execution', () => {
     expect(() => applyOps(afterWrite, replay)).toThrow('test failed');
     // The list the first submit created is intact: a plain `add` on /spec/waivers
     // would have replaced it with the single-entry replay.
-    expect((afterWrite.spec as { waivers: { name: string }[] }).waivers).toEqual([
+    expect(afterWrite.spec.waivers).toEqual([
       { name: 'chk-a' },
     ]);
   });
@@ -517,16 +517,16 @@ describe('repeated execution', () => {
     };
     const append = addWaiverPatch([{ name: 'chk-a' }], { name: 'chk-b' }, RV);
     const once = applyOps(base, append);
-    expect((once.spec as { waivers: { name: string }[] }).waivers).toEqual([
+    expect(once.spec.waivers).toEqual([
       { name: 'chk-a' },
       { name: 'chk-b' },
     ]);
     // Replaying the same patch: the list test no longer matches, so no second row.
     expect(() => applyOps(once, append)).toThrow('test failed');
-    expect((once.spec as { waivers: { name: string }[] }).waivers).toHaveLength(2);
+    expect(once.spec.waivers).toHaveLength(2);
     // Re-running with a fresh read is an update of the same entry, not an append.
     const reread = addWaiverPatch(
-      (once.spec as { waivers: { name: string }[] }).waivers,
+      once.spec.waivers,
       { name: 'chk-a', reason: 'risk' },
       '102',
     );
@@ -534,7 +534,7 @@ describe('repeated execution', () => {
       { ...once, metadata: { resourceVersion: '102' } },
       reread,
     );
-    expect((twice.spec as { waivers: { name: string }[] }).waivers).toEqual([
+    expect(twice.spec.waivers).toEqual([
       { name: 'chk-a', reason: 'risk' },
       { name: 'chk-b' },
     ]);
@@ -547,12 +547,12 @@ describe('repeated execution', () => {
     };
     const remove = removeWaiverPatch(0, 'chk-a', RV);
     const once = applyOps(base, remove);
-    expect((once.spec as { waivers: { name: string }[] }).waivers).toEqual([
+    expect(once.spec.waivers).toEqual([
       { name: 'chk-b' },
     ]);
     // Index 0 now holds chk-b, so even the name test refuses a stale replay.
     expect(() => applyOps(once, remove)).toThrow('test failed');
-    expect((once.spec as { waivers: { name: string }[] }).waivers).toEqual([
+    expect(once.spec.waivers).toEqual([
       { name: 'chk-b' },
     ]);
   });
@@ -570,12 +570,11 @@ describe('repeated execution', () => {
         : newDoc(RV);
       const request = batchApplyPatch(hasAnnotations, ['rem-a'], RV);
       const once = applyOps(base, request);
-      const anns = (once.metadata as { annotations: Record<string, string> }).annotations;
-      expect(anns['baselinesecurity.openshift.io/batch-apply']).toBe('rem-a');
+      const anns = once.metadata.annotations;
+      expect(anns?.['baselinesecurity.openshift.io/batch-apply']).toBe('rem-a');
       // The annotation is a one-shot the operator consumes and clears: a replay
       // landing after it ran would pause the pools and re-apply the batch.
-      const meta = once.metadata as Record<string, unknown>;
-      const moved: Doc = { ...once, metadata: { ...meta, resourceVersion: '101' } };
+      const moved = { ...once, metadata: { ...once.metadata, resourceVersion: '101' } };
       expect(() => applyOps(moved, request)).toThrow('test failed');
     }
   });
@@ -588,8 +587,8 @@ describe('repeated execution', () => {
     // The stale view had no annotations map at all, so this build takes the
     // whole-map branch, which replaces the map the sibling now lives in.
     const request = batchApplyPatch(false, ['rem-a'], RV);
-    const anns = (base.metadata as { annotations: Record<string, string> }).annotations;
+    const anns = base.metadata.annotations;
     expect(() => applyOps(base, request)).toThrow('test failed');
-    expect(anns['other']).toBe('keep');
+    expect(anns?.['other']).toBe('keep');
   });
 });
