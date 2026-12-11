@@ -167,19 +167,20 @@ func TestPluginHealthzPathExistsInNginxConf(t *testing.T) {
 	// Startup and liveness take the constant return: a restart cannot change
 	// whether the baked-in asset tree is readable, so failing liveness there
 	// would only CrashLoop a broken image.
-	block := locationBlock(t, text, pluginHealthzPath)
+	block := locationBlock(t, text, "= "+pluginHealthzPath)
 	if !strings.Contains(block, "return 200") {
 		t.Fatalf("%s block does not `return 200`:\n%s", pluginHealthzPath, block)
 	}
-	// Readiness has to answer a question the constant return cannot: can this
-	// worker read the asset root. Without the check a pod holding the listener
-	// over an unreadable tree reports ready and 404s every console asset.
-	ready := locationBlock(t, text, pluginReadyzPath)
-	if !strings.Contains(ready, "return 503") {
-		t.Fatalf("%s block does not `return 503` on an unreadable asset root:\n%s", pluginReadyzPath, ready)
+	// Readiness serves the manifest and maps failed reads to a retryable status.
+	ready := locationBlock(t, text, "= "+pluginReadyzPath)
+	if !strings.Contains(ready, "alias /opt/app-root/src/plugin-manifest.json;") {
+		t.Fatalf("%s block does not serve the packaged manifest:\n%s", pluginReadyzPath, ready)
 	}
-	if !strings.Contains(ready, "-r /opt/app-root/src") {
-		t.Fatalf("%s block does not test readability of the asset root:\n%s", pluginReadyzPath, ready)
+	if !strings.Contains(ready, "error_page 403 404 = @console_not_ready;") {
+		t.Fatalf("%s block does not handle unreadable or missing manifests:\n%s", pluginReadyzPath, ready)
+	}
+	if failed := locationBlock(t, text, "@console_not_ready"); !strings.Contains(failed, "return 503") {
+		t.Fatalf("readiness failure does not return 503:\n%s", failed)
 	}
 	// The listen port the probes target must match the TLS listener.
 	if !strings.Contains(text, "listen "+strconv.Itoa(pluginPort)+" ssl http2;") {
@@ -187,11 +188,11 @@ func TestPluginHealthzPathExistsInNginxConf(t *testing.T) {
 	}
 }
 
-// locationBlock returns the body of the `location = <path>` block in an nginx
+// locationBlock returns the body of an exact or named location block in an nginx
 // config, so a test can assert on the directives a probe path really carries.
-func locationBlock(t *testing.T, text, path string) string {
+func locationBlock(t *testing.T, text, selector string) string {
 	t.Helper()
-	loc := "location = " + path + " {"
+	loc := "location " + selector + " {"
 	start := strings.Index(text, loc)
 	if start < 0 {
 		t.Fatalf("nginx.conf has no `%s` block; the plugin probes it", loc)
