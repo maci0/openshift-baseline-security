@@ -35,7 +35,7 @@ CSV change should have run those first. The required `portability` job runs
 `gmake test`, `gmake lint-shell`, and the docker-free `verify` targets
 (`verify-crd`, `verify-csv-rbac`, `verify-csv-deploy`,
 `verify-monitoring-bundle`, `verify-bundle-static`, `verify-versions`,
-`verify-product-lockstep`) on `macos-14`; `verify-manifests` stays on the
+`verify-product-lockstep`) on `macos-15`; `verify-manifests` stays on the
 ubuntu lane because it needs a kustomize renderer. So a change to `hack/*.sh`,
 to `verify-versions`, or to anything the suite drives has to stay portable to a
 host with no GNU coreutils; there is no local replica of it beyond the commands
