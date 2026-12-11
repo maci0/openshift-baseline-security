@@ -12,9 +12,12 @@ make mod-tidy-check # go.mod/go.sum match the imports; run `go mod tidy` when it
 make lint          # golangci-lint, shellcheck hack/*.sh, ruff check + format --check on hack/ (../ruff.toml), yamllint ../.yamllint.yaml
 make ci            # local replica of the GHA operator job (needs docker)
 make verify-reproducible  # build ./cmd twice (path, TZ, locale, umask) and diff the SHA-256
+make verify        # every static check below (CRD, kustomize, bundle, CSV, version
+                   # lockstep, Go/TS lockstep); no docker, the docker-free half of bundle
 make fuzz          # short timed fuzz per target; run before a release cut
 make govulncheck
-make bundle        # every verify-* target, then operator-sdk bundle validate
+make bundle        # make verify, then operator-sdk bundle validate (needs docker)
+make test-one      # one package (PKG=) or one test (PKG= RUN=), same env as make test
 make help          # contributor-facing targets
 ```
 
@@ -54,8 +57,11 @@ than guessing.
   under `config/` must reach the `config/default` render (a file no
   kustomization lists ships to nobody), and the tree-local references must
   resolve: a RoleBinding `roleRef` to a declared Role/ClusterRole, a Service
-  selector to a pod template, a ServiceMonitor selector to a Service, and the
-  Secret/ConfigMap a ServiceMonitor names. Renders with `kustomize`, else
+  selector to a pod template, a ServiceMonitor selector and scraped port name
+  to a Service, and the Secret/ConfigMap a ServiceMonitor names. It also holds
+  the metrics port and the probe port to one number each across the flag
+  argument, the `containerPort`, the Service port and `targetPort`, the
+  NetworkPolicy ingress port, and every probe. Renders with `kustomize`, else
   `kubectl kustomize`, else `oc kustomize`; override with `KUSTOMIZE=`.
   Adding a manifest means listing it in its kustomization, or this fails.
 - `verify-versions`: release version, toolchain pins, image-build flags, the
@@ -66,7 +72,8 @@ than guessing.
   The CHANGELOG half covers the `## [Unreleased]` / `## [VERSION]` ordering and
   rejects a `### ` heading that appears twice inside one release: Keep a Changelog
   has one section per kind, and a repeat hides entries from a reader who stops
-  at the first one.
+  at the first one. It also rejects a `## [VERSION]` section with no entry under
+  it, which is a cut that shipped no change or notes that were never written.
 - `verify-product-lockstep`: score weights, caps, the `ProfileKey` set, and
   annotation keys shared between Go and the console plugin (ADR-024). Adding a
   profile means touching the CRD enum, the Go constants, and the plugin's
@@ -76,7 +83,10 @@ than guessing.
   Deployment in `config/manager/manager.yaml`. The image tag,
   `imagePullPolicy`, and the `app.kubernetes.io/version` pod label are the only
   allowed divergences; anything else means a base change shipped to
-  `make deploy` and not to an OLM install.
+  `make deploy` and not to an OLM install. It also checks the one pair of values
+  a line-for-line diff cannot relate: `GOMEMLIMIT` must be set and stay under
+  `resources.limits.memory`, or the GC stops collecting before the cgroup cap
+  and the pod is OOMKilled.
 - `verify-bundle-static`: hand-copied bundle manifests against their `config/`
   sources (not the CSV, CRD, or monitoring CRs).
 - `verify-monitoring-bundle`: ServiceMonitor and PrometheusRule.
@@ -101,7 +111,11 @@ than guessing.
 - No real timers in a runnable. A retry wait goes through the injected clock
   (`clock.Sleep` via `l.sleep` / `DefaultClusterBaseline.sleep`), so
   a simulated run spends simulated time on it. `time.NewTimer` in a reconcile
-  or Runnable loop makes a seeded replay depend on wall time.
+  or Runnable loop makes a seeded replay depend on wall time. Apiserver
+  conflicts go through `r.retryOnConflict`, never
+  `retry.RetryOnConflict`: its backoff sleeps in wall time behind a globally
+  seeded `math/rand` jitter, so a conflicting reconcile replays differently
+  every run.
 - A status condition's `LastTransitionTime` is stamped from the injected
   clock, so it is passed in explicitly (`setCond`, `setCondFalseLogOnce`,
   `setCondTrueLogRecovered`, `sanitizeStatusForUpdate`, and the free helpers
@@ -110,7 +124,8 @@ than guessing.
   `r.now()`: a wall-clock write makes a grace fire (or not) depending on when
   the run started.
 - Fuzz any parser of cluster-supplied text (suite labels, scan names, CSV
-  versions, timestamps). Commit corpus files under `testdata/fuzz/`; a crasher
+  versions, timestamps). Commit corpus files under
+  `internal/controller/testdata/fuzz/`; a crasher
   written during the fuzz CI job fails the run.
 
 ## Tests
@@ -120,4 +135,6 @@ client. `test/e2e/` needs a live cluster and `KUBECONFIG` (`make test-e2e`),
 and is never part of the per-PR gate. Assert on returned errors from fake-client
 calls rather than discarding them.
 
-One package or test: `go test ./internal/controller/ -count=1 -run TestName`.
+One package or test: `make test-one PKG=./internal/controller/ [RUN=TestName]`.
+A bare `go test` in your shell is not the same run: it inherits your GOFLAGS,
+GOTOOLCHAIN, TZ and LC_ALL rather than the ones the gate exports.

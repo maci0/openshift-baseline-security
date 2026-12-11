@@ -7,10 +7,10 @@ Install it and the cluster benchmarks itself against the CIS OpenShift
 Benchmark out of the box, rendered natively in the console under
 **Administration → Compliance**.
 
-**Current release: 0.8.0** (OLM channel `alpha`, API `baselinesecurity.openshift.io/v1alpha1`).
+**Current release: 0.9.0** (OLM channel `alpha`, API `baselinesecurity.openshift.io/v1alpha1`).
 Consumer-facing release notes and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 Work on `main` that is not yet cut lives under CHANGELOG **[Unreleased]** and is
-not part of the published 0.8.0 CSV/image tags until the next version bump
+not part of the published 0.9.0 CSV/image tags until the next version bump
 (`make verify-versions` keeps those tags aligned with **Current release**).
 
 ## Quickstart
@@ -36,7 +36,7 @@ metadata:
 spec:
   displayName: Baseline Security
   sourceType: grpc
-  image: quay.io/openshift-baseline-security/baseline-security-operator-catalog:0.8.0
+  image: quay.io/openshift-baseline-security/baseline-security-operator-catalog:0.9.0
 ---
 apiVersion: operators.coreos.com/v1
 kind: OperatorGroup
@@ -165,7 +165,7 @@ aggregated onto namespaced `admin`, so a project admin of
 ### From the published catalog (recommended)
 
 Point a CatalogSource at the released file-based catalog on Quay; no local
-build needed. Pin the release tag (here `0.8.0`) or use `latest`:
+build needed. Pin the release tag (here `0.9.0`) or use `latest`:
 
 ```sh
 oc apply -f - <<EOF
@@ -177,7 +177,7 @@ metadata:
 spec:
   displayName: Baseline Security
   sourceType: grpc
-  image: quay.io/openshift-baseline-security/baseline-security-operator-catalog:0.8.0
+  image: quay.io/openshift-baseline-security/baseline-security-operator-catalog:0.9.0
 EOF
 ```
 
@@ -210,10 +210,11 @@ with `BASELINE_SECURITY_SKIP_DEFAULT_CR=true` on the CSV deployment
 (unrecognized values fail process start; see
 [Operator process configuration](#operator-process-configuration)).
 
-The bundle ships the metrics ServiceMonitor / PrometheusRule / dashboard
-(scraped by platform monitoring), the `prometheus-k8s` discovery Role, and a
-default-deny ingress `NetworkPolicy` on the operator pods (metrics port open to
-`openshift-monitoring` and the service-ca namespaces only); see
+The bundle ships the metrics ServiceMonitor / PrometheusRule (scraped by platform
+monitoring) and the `prometheus-k8s` discovery Role. The Grafana dashboard is not
+a manifest: the operator writes it from an embedded asset at reconcile time. A
+default-deny ingress `NetworkPolicy` on the operator pods keeps the metrics port
+open to `openshift-monitoring` and the service-ca namespaces only; see
 [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md). Deleting the `ClusterBaseline`
 or uninstalling this operator does **not** remove the shared Compliance
 Operator; owned resources are cleaned up via owner references and the
@@ -338,7 +339,7 @@ reports a missing tool before a build starts, and `make -C operator help` /
 # operator: unit test + lint. Makefile sets GOTOOLCHAIN from go.mod (1.26.x);
 # host Go 1.21+ downloads that toolchain. `make ci` is the GHA operator job
 # (needs docker for alert tests and bundle validate).
-cd operator && make test lint
+cd operator && make test lint verify
 
 # console plugin (Node 22 per .nvmrc / package.json engines; Yarn 4 via corepack)
 cd console-plugin
@@ -358,8 +359,13 @@ applies the CRD first).
 
 ## Testing
 
-- Unit + fuzz (Go): `cd operator && make test`. One test:
-  `cd operator && go test ./internal/controller/ -count=1 -run TestName`.
+- Unit + fuzz (Go): `cd operator && make test`. One package or one test:
+  `cd operator && make test-one PKG=./internal/controller/ [RUN=TestName]`,
+  which runs with the same exported toolchain, module and locale environment
+  `make test` uses.
+- Static consistency (CSV, RBAC, monitoring bundle, version lockstep, CRD
+  shape, kustomize render): `cd operator && make verify`. No docker; it is the
+  docker-free half of `make bundle`.
 - Unit (TypeScript): `cd console-plugin && yarn test`. One file:
   `cd console-plugin && yarn test src/scoring.test.ts`. Watch: `yarn test:watch`.
 - Full GHA replica: `make ci` at the repo root (needs docker), which is

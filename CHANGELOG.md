@@ -43,7 +43,164 @@ depend on those tags.
 
 ## [Unreleased]
 
+### Security
+
+- Update the operator to Go 1.26.12 with patched OpenTelemetry and Go network modules, including CVE-2026-81870, CVE-2026-97044, and CVE-2026-97047.
+- Refresh audited console build dependencies, including the Glob fix for CVE-2026-137196.
+
+## [0.9.0] - 2026-09-29
+
+### Security
+
+- A `Subscription` whose `status.installedCSV` is not a resource name no longer
+  reaches the apiserver. The value is written by OLM, and it was used verbatim
+  as the object name of the `Get` for the ClusterServiceVersion: a non
+  DNS-1123 value is answered with 400 rather than 404, so the not-found branch
+  could not absorb it, and the raw string was also interpolated into the
+  `ComplianceOperatorReady` condition message the console renders, where
+  control characters and ANSI escapes survived. Such a value is now dropped
+  before the request, the version is cleared, and the condition reads
+  `installedCSV not a resource name`. `TestSetComplianceOperatorReadyRejectsInvalidInstalledCSVName`
+  and the `FuzzSetComplianceOperatorReady` target pin it.
+
+### Added
+
+- A `OperatorReconcileFailing` alert. A reconcile that fails on its own status
+  write (lost `clusterbaselines/status` permission, apiserver error) records no
+  Degraded condition, and the operator keeps republishing the last known score,
+  so every posture alert stayed green while nothing was being reconciled. The
+  alert fires on the controller-runtime error share (more than half of the
+  reconciles in the last hour, at least 3 errors), which stays readable at the
+  requeue backoff ceiling where the raw rate looks like an idle loop. A single
+  transient failure is below the floor and does not page.
+
+### Changed
+
+- The macOS CI lane now runs the docker-free `make verify` targets, not just
+  `make test` and `make lint-shell`, so the ~1400 lines of awk and sed in
+  `hack/verify-*.sh` and in `verify-versions` are exercised under BSD userland
+  instead of being asserted to work. `verify-manifests` stays on the ubuntu lane
+  because it needs a kustomize renderer.
+- `make verify-reproducible` now fails when the host has no tzdata or no
+  `en_US.UTF-8` locale. The exports that vary the second build were silently
+  ineffective there, so both builds ran under the same zone and encoding and the
+  check reported a property it had not tested.
+- Accessibility of the console page and the exported HTML report. A value shown
+  as an em dash (no last scan, scanning disabled, an unscored profile) named its
+  state with `aria-label` on a bare `<span>`, which assistive technology does not
+  expose, so a screen reader read "dash"; the name is now real text and the dash
+  is hidden from the accessibility tree. The exported report names each of its
+  tables with a caption, marks its column headers `scope="col"`, and declares a
+  viewport so it reflows on a narrow window.
+- An apiserver conflict (409) during a reconcile is now re-attempted on a fixed
+  10 ms cadence with the same 5-attempt budget, and the wait ends if the
+  reconcile is cancelled. The previous retry jittered its waits off a global
+  random source, so two runs of the same input could stop at different points.
+
+- `docs/THREAT_MODEL.md` brought back in line with the code after 0.6.1. The
+  commit stamp, the operator fuzz-target count (60, not 58), and the whole
+  `cmd/main.go`, `plugin.go`, `plugin_pod.go`, `compliance_operator.go`,
+  `manager.yaml`, `nginx.conf`, and console-plugin citation set had drifted.
+  Three surfaces the model did not name are now covered: the `--version` flag,
+  the `resourceVersion`-guarded console patch builders (a stale batch or waiver
+  resubmit now returns 409 instead of a second MCP pause and a second node
+  reboot), and the plugin's `UntrustedValue` boundary type with bidi isolation
+  of untrusted text before translation. No shipped behavior changed.
+
+- The published operator image now declares the two ports the manager binds
+  (8443 metrics, 8081 health probes) in its `EXPOSE` metadata. `docker inspect`
+  on the image showed no ports at all, so both listeners read as hidden
+  constants of the binary. Documentation only: Kubernetes ignores `EXPOSE` for
+  reachability, and no behavior changed.
+
+### Fixed
+
+- A waiver `expiresAt` or `reviewBy` typed with surrounding whitespace passed the
+  console's RFC3339 check, which trims before it matches, and was then written
+  into the patch untrimmed. `metav1.Time` unmarshals with
+  `time.Parse(time.RFC3339)`, which rejects the padding, so the apiserver
+  answered 422 for a waiver the console had already reported as saved. Both
+  fields are now trimmed once and the trimmed value is what gets checked and
+  stored, matching how `reason` and the attribution fields were already
+  handled. Values with no padding are unaffected.
+
+- A waiver expiry whose leading calendar day does not exist stayed active past
+  the day it claims. `new Date` is lenient about the calendar and its legacy
+  parser still accepts a space separator, so `2026-02-31 00:00:00Z` rolled
+  forward to 2026-03-03, leaving the waiver live for three extra days while the
+  same value displayed as "Feb 31". `expiresAtMs` now applies the calendar
+  check the module already used for the display path, so the value is treated
+  as expired. Date-only values were already refused.
+
+- A history snapshot with a non-string `time` (a hand-edited `null`, `0`, or
+  `true`) survived into the Overview trend chart. `new Date` coerces those to
+  real instants at or near the epoch, so the point was plotted and stretched
+  the chart's time domain to 1970, compressing the real series into one column,
+  while the score badge beside it read the same ring through `Date.parse` and
+  disagreed. Non-string times are now dropped, which is what the module already
+  documented.
+
+- The `Degraded` condition for a stalled Compliance Operator install read
+  `after 15m0s:` because it formatted the raw `time.Duration`, while the scan
+  storage and console plugin messages render the same kind of grace through
+  `graceMinutes`. It now reads `after 15m:`, consistent with its siblings. The
+  message is a user-facing status string; no condition type or reason changed.
+
+- `spec.schedule` was read back with `String#trim` on the Details card, which
+  strips characters Go's `strings.TrimSpace` keeps. A schedule stored with a
+  leading U+FEFF (or any other non-Go whitespace) is `InvalidSchedule` to the
+  operator, so the CR sits Degraded with a condition, while the plugin rendered
+  the same value as a healthy cron next to a green editor. The read side now
+  trims the operator's whitespace set and falls back to the default exactly the
+  way the operator's own parser does, so what the card shows is what the CR
+  carries. Existing schedules are unaffected; nothing is rewritten on the
+  cluster.
+
+- A second submit of a waiver or of a batch apply, built from a read taken
+  before the first write landed, could overwrite what the first submit stored or
+  re-run a batch the operator had already consumed. **Before:** the waiver
+  create shape issued `add /spec/waivers` with no test, and RFC 6902 `add` on an
+  existing member replaces it, so a resubmit that still read the list as absent
+  dropped every waiver already there; the batch-apply annotation is a one-shot
+  request the operator consumes and clears, so a stale resubmit paused the
+  MachineConfigPools and re-applied the same remediations a second time, which
+  is a second set of node reboots. **After:** every shape these builders emit
+  carries a `test` on `metadata.resourceVersion`, so a stale submit is refused
+  with a 409 that the console surfaces instead of overwriting or re-applying. A
+  submit made from a current read behaves as before.
+
+- Untrusted text interpolated into a translated sentence rendered without
+  bidirectional isolation: an RTL apiserver error message placed inside an
+  LTR string put the punctuation that followed it on the wrong side, and the
+  surrounding translated text moved with it. The places that carry such a value
+  in an `aria-label`, a `title`, an Alert title, or a string held in state now
+  wrap it in a directional isolate. This affects how a hostile or foreign-language
+  value is displayed, not what is stored or patched.
+
+- The operator live-listed the Compliance Operator CRDs (suites, remediations,
+  ScanSettingBindings) with unbounded `List` calls, so a namespace holding many
+  objects of a kind this operator does not own came back as a single response
+  large enough to pin memory in the operator for the life of the watch. Every
+  one of those Lists now goes through the same paged walk the CheckResult
+  aggregation already used (200 per call, continuing on the page token). The
+  objects processed, and the CR fields written, are unchanged; a namespace
+  larger than one response no longer has to fit in one.
+
+- The Remediations tab could keep a stale state filter, leaving rows hidden
+  behind a chip that no longer described the list, when an unknown
+  `applicationState` value carried a comma. A state the operator does not know
+  passes through as its raw text, so two different sets of states could read as
+  the same set and the tab kept filtering by the earlier one.
+
 ## [0.8.0] - 2026-09-28
+
+### Changed
+
+- Nothing a consumer can observe. The cut moved the version string (the CSV,
+  both package manifests, the five Dockerfiles, `README.md`) and opened this
+  section; every other file in `v0.7.0...v0.8.0` is byte-identical to 0.7.0, so
+  the 0.8.0 images behave as 0.7.0 and there is nothing to upgrade for. A user
+  who pinned `0.7.0` does not need to move.
 
 ## [0.7.0] - 2026-09-28
 
@@ -2258,7 +2415,8 @@ OLM upgrade edge: `v0.2.1` replaces `v0.2.0`.
 
 Initial packaged release.
 
-[Unreleased]: https://github.com/maci0/openshift-baseline-security/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/maci0/openshift-baseline-security/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/maci0/openshift-baseline-security/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/maci0/openshift-baseline-security/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/maci0/openshift-baseline-security/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/maci0/openshift-baseline-security/compare/v0.6.0...v0.6.1

@@ -2,9 +2,8 @@ import { ClusterBaseline, ComplianceCheckResult, ResultCounts } from './models';
 import { HISTORY_SCORING_MODE_ANN, aggregateCounts, checkSeverity, clusterScore, effectiveScoringMode, flatProfileScore, historyScoringModeMismatch, latestSnapshotScore, normalizeScore, profileScore, scoreColor, scoreLabelColor, scoreStatus, severityWeight } from './scoring';
 import { isFiniteNumber } from './parse';
 
-// Runtime pins for fuzz sweeps: totals must be real numbers and mode checks
-// real booleans whatever garbage the persisted CR carries.
-const isNum = (v: unknown): v is number => typeof v === 'number';
+// Runtime pin for fuzz sweeps: mode checks must be real booleans whatever
+// garbage the persisted CR carries.
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 import { fuzzRand, randomString } from './testing/fuzz';
 
@@ -648,7 +647,7 @@ describe('normalizeScore', () => {
       const got = normalizeScore(v);
       // Stated as one claim rather than a matcher behind an `if`: a non-number
       // must not survive, and a surviving number must be inside the CRD range.
-      expect(got === null || (isNum(got) && got >= 0 && got <= 100)).toBe(true);
+      expect(got === null || (isFiniteNumber(got) && got >= 0 && got <= 100)).toBe(true);
     }
   });
 });
@@ -722,7 +721,7 @@ describe('clusterScore', () => {
         cb(j === 1 ? 'cluster' : randomString((j + 1) % 12), i % 3 === 0 ? undefined : (i + j) % 101),
       );
       const got = clusterScore(i % 7 === 0 ? undefined : list);
-      expect(got === null || isNum(got)).toBeTruthy();
+      expect(got === null || isFiniteNumber(got)).toBeTruthy();
     }
   });
 });

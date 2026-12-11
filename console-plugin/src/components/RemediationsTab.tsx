@@ -75,8 +75,10 @@ import { isString, stripInvisibleText } from '../parse';
 import { LOADING_ROW_HEIGHT } from '../layout';
 import BaselineNotConfigured from './BaselineNotConfigured';
 import BaselineUnavailable from './BaselineUnavailable';
+import ScanningDisabledHint from './ScanningDisabled';
 import ConsoleLink from './ConsoleLink';
 import { regionFocusProps, withDisabledTip } from './DisabledTip';
+import { AbsentValue } from './ScreenReaderOnly';
 import { restoreFocus } from './focus';
 import { useAutoDismiss } from './useAutoDismiss';
 
@@ -263,7 +265,13 @@ const RemediationsTab: React.FC<{
   const owned = remediations ?? EMPTY_REMEDIATIONS;
 
   const run = async <T,>(fn: () => Promise<T>, failMsg: string): Promise<boolean> => {
-    if (busyRef.current) return false;
+    // A second click while a write is in flight is refused, not dropped: the
+    // callers treat false as "nothing happened" and stay silent, so without a
+    // message the click is dead. Same wording as ResultsTab's waiver guard.
+    if (busyRef.current) {
+      setError(t('Another remediation change is already in progress.'));
+      return false;
+    }
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -352,11 +360,15 @@ const RemediationsTab: React.FC<{
       .sort((a, b) => compareForDisplay(a, b, i18n.language));
     return [...known, ...extra];
   }, [stateCounts, i18n.language]);
+  // Membership key for the filter memo. encodeKeyList, not join(','): an unknown
+  // applicationState is a cluster-supplied free-form token, so {'a', 'b,c'} and
+  // {'a,b', 'c'} share a comma-joined key and the memo would serve a filter set
+  // computed for a different state set.
+  const stateKeysId = encodeKeyList(stateKeys);
   // A state can leave the set (auto-apply, another admin) while its chip is
   // selected. Dropping it here keeps the filter from hiding rows behind a chip
   // that no longer renders, which would strand the list on an unexplained
   // subset.
-  const stateKeysId = stateKeys.join(',');
   const activeStates = React.useMemo(
     () => stateFilters.filter((k) => stateCounts.has(k)),
     // stateKeysId carries membership; stateCounts is read when it changes.
@@ -407,6 +419,7 @@ const RemediationsTab: React.FC<{
     const batchPatch = batchApplyPatch(
       !!baseline.metadata.annotations,
       batchable.map((r) => r.metadata?.name ?? ""),
+      baseline.metadata.resourceVersion,
     );
     if (!batchPatch.length) {
       setError(t('No valid remediations to batch-apply.'));
@@ -417,7 +430,10 @@ const RemediationsTab: React.FC<{
         k8sPatch({
           model: ClusterBaselineModel,
           resource: baseline,
-          data: [...resourceVersionTest(baseline.metadata.resourceVersion), ...batchPatch],
+          // batchApplyPatch carries the resourceVersion test itself, so the
+          // request is rejected rather than re-pausing the pools if anything
+          // wrote the baseline since this list was read.
+          data: batchPatch,
         }),
       t('Failed to start batch apply.'),
     ).then((ok) => {
@@ -955,10 +971,7 @@ const RemediationsTab: React.FC<{
             >
               <EmptyStateBody>
                 {noScanning ? (
-                  <>
-                    {t('No profiles are selected. Enable a profile to resume scanning.')}{' '}
-                    <ConsoleLink href="/baseline-security/profiles">{t('Go to Profiles')}</ConsoleLink>
-                  </>
+                  <ScanningDisabledHint />
                 ) : (
                   <>
                     {t(
@@ -1060,7 +1073,12 @@ const RemediationsTab: React.FC<{
                     {remName}
                   </Td>
                   <Td dataLabel={t('Kind')}>
-                    {rem.spec?.current?.object?.kind ?? '—'}
+                    {rem.spec?.current?.object?.kind ? (
+                      rem.spec.current.object.kind
+                    ) : (
+                      // A manifest with no kind is an absent value, not a dash to read.
+                      <AbsentValue label={t('n/a')} />
+                    )}
                     {nodeNames.has(remName) && (
                       <Label
                         isCompact

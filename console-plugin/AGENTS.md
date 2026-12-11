@@ -18,7 +18,7 @@ Node 22 exactly, pinned by `.nvmrc` to the same patch as the digest-pinned
 has to stay that way. The console supplies both at runtime and the plugin's
 copy has to be the one it binds to: `react-i18next` is a no-fallback singleton
 shared module, so a version the console 4.22 line does not provide
-(`react-i18next` ~16.5.8, `i18next` ~25.6.2) builds clean and then breaks in
+(`react-i18next` ~16.5.8, `i18next` ~26.4.2) builds clean and then breaks in
 the browser. No unit test can catch that mismatch.
 
 ## Gate
@@ -140,7 +140,12 @@ double casts are rejected outright.
   reason) renders with `dir="auto"`, so an RTL value does not reorder the
   punctuation around it. An untrusted name that a sentence has to mention is
   its own element with the translated sentence beside it, not a `{{name}}`
-  interpolation inside the key.
+  interpolation inside the key. Where no element can carry the `dir` (an
+  `aria-label`, a `title` attribute, an `Alert` title prop, a string kept in
+  state), the untrusted value goes through `bidiIsolate` from `src/text.ts`
+  instead: `dir="auto"` settles the direction of the whole string from its
+  first strong character, which is the translated prefix, so an RTL message
+  would be an unisolated run in an LTR sentence.
 - A counted string's key carries the raw `{{count}}` (that is what i18next
   matches for a plural form) and its value carries the locale-formatted
   `{{formattedCount}}`; both `_one` and `_other` exist in the English file, and
@@ -188,7 +193,7 @@ false` in `.yarnrc.yml` means no install script fetches the browser build.
 `SCREENSHOT_DIR` (documented there as optional). `e2e/dotenv.ts` rejects an
 unknown, duplicate, malformed, or unterminated-quote line with the file and line
 number, so a typo cannot surface later as a missing value. The `*.test.ts` files
-in `e2e/` are the pieces jest runs (`e2e/dotenv.test.ts`, `e2e/helpers.test.ts`);
+in `e2e/` are the pieces jest runs (`e2e/dotenv.test.ts`, `e2e/shot.test.ts`);
 the `*.spec.ts` files there belong to Playwright and stay out of the jest gate.
 
 `shot()` hides the console masthead account control before the capture and

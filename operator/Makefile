@@ -1,7 +1,7 @@
 # Release version: keep in lockstep with the CSV and console-plugin package.json.
 # No OLM replaces graph is maintained (pre-release, no installed base): each
 # build is a standalone channel head, so there is no PREV_VERSION.
-VERSION ?= 0.8.0
+VERSION ?= 0.9.0
 IMG ?= quay.io/openshift-baseline-security/baseline-security-operator:latest
 # Plugin image the operator injects via RELATED_IMAGE_CONSOLE_PLUGIN on deploy.
 PLUGIN_IMG ?= quay.io/openshift-baseline-security/baseline-security-console-plugin:latest
@@ -85,8 +85,12 @@ endef
 # Escape dots so grep treats VERSION as a literal (0.4.0 must not match 0x4y0).
 VERSION_RE := $(subst .,\.,$(VERSION))
 GO_VERSION_RE := $(subst .,\.,$(GO_VERSION))
-# Go minor (1.26 from 1.26.6) for the CI builder image tag (golang-1.26-...).
-GO_MINOR := $(basename $(GO_VERSION))
+# Go minor (1.26 from 1.26.12) for the CI builder image tag (golang-1.26-...).
+# Take the first two dotted components explicitly. `basename` only gave the
+# right answer because go.mod spells a full patch version, and it stops at the
+# last dot: a legal `go 1.27` directive would yield `1`, and every builder-tag
+# check below would then grep for `golang-1-` and fail on a correct tree.
+GO_MINOR := $(word 1,$(subst ., ,$(GO_VERSION))).$(word 2,$(subst ., ,$(GO_VERSION)))
 
 .PHONY: help
 help:
@@ -99,17 +103,21 @@ help:
 	@echo "  make govulncheck   vulnerability scan (pinned)"
 	@echo "  make build         generate, manifests, fmt-check, vet, bin/manager"
 	@echo "  make verify-reproducible  build ./cmd twice (path, TZ, locale, umask) and diff the SHA-256"
+	@echo "  make verify           every static consistency check: CRD, kustomize render, bundle"
+	@echo "                        manifests, CSV RBAC/deploy, version lockstep, Go/TS lockstep"
+	@echo "                        (no docker; the docker-free half of 'make bundle')"
 	@echo "  make verify-manifests  build every kustomize entry point; check the render against its sources"
 	@echo "  make run           build and run against the current kubeconfig"
 	@echo "  make bundle        verify-* then operator-sdk bundle validate (needs docker)"
 	@echo "  make test-e2e      live-cluster e2e (needs KUBECONFIG)"
 	@echo "  make test-alerts   promtool alert unit tests (needs docker)"
 	@echo "  make fmt           rewrite with gofmt"
+	@echo "  make test-one      one package (PKG=) or one test (PKG= RUN=), same env as make test"
 	@echo "  make generate manifests  controller-gen; commit the output"
 	@echo "Release (version lockstep, run after any VERSION bump):"
 	@echo "  make verify-versions   CSV / package.json / CHANGELOG / README agree on VERSION"
 	@echo "  make catalog-prepare   render + validate the file-based catalog (needs docker)"
-	@echo "Single test: go test ./internal/controller/ -count=1 -run TestName"
+	@echo "Single test: make test-one PKG=./internal/controller/ RUN=TestName"
 
 .PHONY: clean
 clean:
@@ -167,6 +175,22 @@ vet:
 test: fmt-check vet mod-verify
 	go test ./...
 	./hack/must-gather.sh --self-test
+
+# The edit-test loop: one package, or one test, with the same environment
+# `make test` runs under. A bare `go test ./internal/controller/ -run TestName`
+# in the contributor's shell is not the same command: it inherits whatever
+# GOFLAGS, GOTOOLCHAIN, TZ and LC_ALL the shell has, so `GOFLAGS=-mod=mod` in a
+# profile rewrites go.mod on the way past and a non-UTC TZ gives go test a
+# different build-cache key than the one CI warms, making the one "fast" path
+# a cache miss every time. This target exists so the documented loop goes
+# through the same exports as the gate.
+#
+# PKG is required; RUN is optional. Without RUN the result cache applies, so
+# repeat runs are instant; with RUN the test must actually re-run, so -count=1.
+.PHONY: test-one
+test-one:
+	@test -n "$(PKG)" || { echo "usage: make test-one PKG=./internal/controller/ [RUN=TestName]" >&2; exit 1; }
+	go test $(if $(RUN),-count=1 -run '$(RUN)',) $(PKG)
 
 # Race detector over the same unit suite. A reconcile-time data race produces no
 # failing assertion in a plain `go test`, so it can merge unnoticed and only
@@ -247,7 +271,11 @@ fuzz:
 	go test ./internal/controller/ -run=^$$ -fuzz=^FuzzComplianceCSVVersionTotalOrder$$ -fuzztime=5s
 	go test ./internal/controller/ -run=^$$ -fuzz=^FuzzValidateBatchTarget$$ -fuzztime=5s
 
-GOLANGCI_LINT_VERSION ?= v2.12.2
+# v2.12.2 ships a staticcheck whose fact analysis panics on a Go toolchain
+# newer than the one it was built against ("can't run linter
+# goanalysis_metalinter", exit 3), which kills `make lint` for anyone whose
+# local Go is ahead of go.mod. v2.14.0 runs this tree clean (0 issues).
+GOLANGCI_LINT_VERSION ?= v2.14.0
 # golangci-lint's default cache is the user cache dir, shared by every checkout
 # of this repo on the machine, and its entries record absolute paths. A second
 # clone (a worktree, a moved directory) then replays issues that belong to the
@@ -322,8 +350,19 @@ ci:
 	$(MAKE) --no-print-directory govulncheck
 	$(MAKE) --no-print-directory test-alerts
 	$(MAKE) --no-print-directory generate manifests
-	@git diff --exit-code -- api config/crd config/rbac bundle/manifests/baselinesecurity.openshift.io_clusterbaselines.yaml \
-		|| { echo "generated files drifted; run: make generate manifests" >&2; exit 1; }
+	# git status, not git diff: a NEW generated file (a zz_generated deepcopy for
+	# a type added this change, an extra CRD in the bases dir) is untracked, and
+	# `git diff` exits 0 over a path it has no entry for. The file then reaches
+	# the release image, because every Dockerfile COPYs the whole tree, while the
+	# gate reported the tree clean. Scoped to the generated paths so an unrelated
+	# dirty file in the worktree does not fail the replica.
+	@drift=$$(git status --porcelain -- api config/crd config/rbac bundle/manifests); \
+	if [ -n "$$drift" ]; then \
+		echo "generated files drifted; run: make generate manifests and commit the result:" >&2; \
+		echo "$$drift" >&2; \
+		exit 1; \
+	fi
+	$(MAKE) --no-print-directory verify
 	$(MAKE) --no-print-directory bundle
 
 # Keep in lockstep with operator/Dockerfile RUN go build flags (reproducible, stripped, PIE).
@@ -480,6 +519,10 @@ verify-versions:
 	if [ -n "$$dup_sections" ]; then \
 		echo "CHANGELOG.md repeats a section heading inside one release: $$dup_sections; Keep a Changelog has one section per kind and a repeat hides entries from consumers reading the first one"; fail=1; \
 	fi; \
+	empty_notes=$$(awk -v v="## [$(VERSION)]" 'index($$0, v) == 1 { insec=1; next } /^## / { insec=0 } insec && /^- / { found=1 } END { if (!found) print v }' "$$cl"); \
+	if [ -n "$$empty_notes" ]; then \
+		echo "CHANGELOG.md $$empty_notes has no entries; a version with nothing under it is either a cut with no change or notes that were never written, and both ship images a consumer cannot tell apart from the last one"; fail=1; \
+	fi; \
 	grep -qE '"@console/pluginAPI": ">=4\.22\.0-0 <4\.23\.0-0"' "$$pkg" \
 		|| { echo "console-plugin package.json @console/pluginAPI must be >=4.22.0-0 <4.23.0-0 (matches =v4.22 host pin); looser ranges would load on untested consoles"; fail=1; }; \
 	grep -qE "^\[$(VERSION_RE)\]: .*compare/.*v$(VERSION_RE)$$" "$$cl" \
@@ -604,11 +647,24 @@ verify-versions:
 verify-product-lockstep:
 	./hack/verify-product-lockstep.sh
 
+# Every static consistency check: CRD shape, kustomize render, the hand-copied
+# bundle manifests, CSV RBAC and deployability, the version lockstep, and the
+# ADR-024 Go/TS contract. All of them are pure text/grep over the checkout, so
+# this target needs no docker: it is the part of `bundle` a contributor can run
+# without a daemon, and it is what the CI operator job runs as separate steps
+# before `make bundle`. `bundle` delegates here rather than restating the list,
+# so a check added in one place cannot be missing from the other.
+.PHONY: verify
+verify:
+	$(MAKE) --no-print-directory verify-crd verify-manifests verify-csv-rbac \
+		verify-csv-deploy verify-monitoring-bundle verify-bundle-static \
+		verify-versions verify-product-lockstep
+
 # manifests first; static checks run in the recipe so `make -j bundle` cannot
 # validate CRD/RBAC while controller-gen is still rewriting them.
 .PHONY: bundle
 bundle: manifests
-	$(MAKE) --no-print-directory verify-crd verify-manifests verify-csv-rbac verify-csv-deploy verify-monitoring-bundle verify-bundle-static verify-versions verify-product-lockstep
+	$(MAKE) --no-print-directory verify
 	cp config/crd/bases/baselinesecurity.openshift.io_clusterbaselines.yaml bundle/manifests/
 	# Clamp the bundle tree's mtimes before anything copies it into an image:
 	# BuildKit's SOURCE_DATE_EPOCH clamps layer creation times, not the mtimes a

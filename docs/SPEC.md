@@ -1,6 +1,6 @@
 # OpenShift Baseline Security
 
-Design specification for the product on `main` (0.6.x line plus work still under
+Design specification for the product on `main` (0.8.x line plus work still under
 CHANGELOG **[Unreleased]**). Targets OpenShift Container Platform 4.22. What is
 in a published CSV/image tag is defined only by [CHANGELOG.md](../CHANGELOG.md)
 and the **Current release** line in the root README; do not assume every
@@ -165,7 +165,10 @@ Responsibilities:
    (`cis` → `ocp4-cis` + `ocp4-cis-node`, `stig` → `ocp4-stig` +
    `ocp4-stig-node` + `rhcos4-stig`, etc.). An empty `spec.profiles` with
    no `spec.tailoredProfiles` prunes all owned bindings and clears the score
-   (scanning disabled; CR and history retained).
+   (scanning disabled; CR and history retained). One paged List (200 per
+   call) of the namespace's bindings serves both the pre-read that skips a
+   no-op write and the prune, so a namespace holding bindings this operator
+   does not own cannot be pinned in one response.
 3. **Console plugin deployment** (G3): nginx Deployment (2 replicas with
    preferred pod anti-affinity on multi-node topologies; collapses to 1
    replica with no PDB on SingleReplica clusters so the single node can
@@ -478,7 +481,7 @@ openshift-baseline-security/
 │   └── AGENTS.md                   # operator-specific rules
 ├── console-plugin/                 # console-plugin-template shape
 │   ├── src/components/             # React tabs, BaselineContext, Overview item, UI feedback timing
-│   ├── src/{models,scoring,status,names,cron,clock,dates,waivers,patches,permissions,links,results,remediation,report,profiles,download,errors,parse,text,overviewTrend,contentKey}.*
+│   ├── src/{models,scoring,status,names,cron,clock,dates,waivers,patches,permissions,links,results,remediation,report,profiles,download,errors,parse,text,layout,overviewTrend,contentKey}.*
 │   │                               # domain modules; tests live alongside as *.test.ts
 │   ├── src/testing/                # shared test-only helpers (fuzz PRNG)
 │   ├── tools/oxlint/               # local anti-slop oxlint plugin
@@ -526,6 +529,8 @@ same Makefile targets (`test`, `lint`, `docker-build`).
 | 0.6.0 | Toolchain bump (k8s.io v0.36.4, controller-runtime v0.24.1); metadata-only compliance watches and paged CheckResult lists; `baseline-security-admin` no longer aggregated onto `admin`; CSV `capabilities: Basic Install`; waiver names unique at admission (ADR-031); `/licenses/LICENSE` and OCI labels on every image. | Done; see CHANGELOG.md 0.6.0 |
 | 0.6.1 | Image `/licenses` directory mode fix (readable by the non-root runtime user); browserslist advisory bump in the plugin build. | Done; see CHANGELOG.md 0.6.1 |
 | 0.7.0 | Namespace-scoped manager cache (ADR-032); operator-namespace `NetworkPolicy` (ingress denied except the metrics scrape, ADR-033); alerts `ClusterBaselineNotAvailable` and `RemediationBatchGraceResume`; Observe Reconcile-loop row; `hack/backup.sh`, `hack/restore.sh`, `hack/verify-backup.sh` and `docs/RESTORE.md`; operator `--version`; `yarn size` page-weight gate and shipped third-party notices; CSV export hardened against leading-control-character formula cells; console writes re-check the reviewed permission at the request boundary; pod `preStop` drain and a `preStop`-aware `/readyz`; toolchain bump to k8s.io v0.37.0, controller-runtime v0.25.1, and controller-gen v0.22.0. | Done; see CHANGELOG.md 0.7.0 |
+| 0.8.0 | Version cut only, no CHANGELOG entries of its own; the published behavior is 0.7.0's. | Done; see CHANGELOG.md 0.8.0 |
+| 0.9.0 | Alert on failing ClusterBaseline reconciles; drop non-resource-name Subscription installedCSV; CSV memory parsing without awk int truncation; waiver and batch-apply resourceVersion replay protection; paged compliance list queries; screen reader accessibility improvements. | Done; see CHANGELOG.md 0.9.0 |
 | Productization | Done in 0.5.0: API group renamed to `baselinesecurity.openshift.io`; `registry.ci.openshift.org` build variant (`Dockerfile.ci` + `.ci-operator.yaml`). Remaining: finish ci-operator onboarding in openshift/release, split the plugin into its own repo, Red Hat enhancement proposal referencing this spec. | Partial |
 
 ## 11. Prerequisites
