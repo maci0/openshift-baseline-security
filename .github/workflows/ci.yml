@@ -431,7 +431,13 @@ jobs:
               ;;
             console-plugin)
               # Manifest is the console's load contract; non-empty rejects a blank COPY.
-              # No TLS certs in the image, so only filesystem checks (not nginx -t).
+              cert_dir="$(mktemp -d)"
+              trap 'rm -- "$cert_dir/tls.crt" "$cert_dir/tls.key"; rmdir "$cert_dir"' EXIT
+              openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+                -out "$cert_dir/tls.crt" -keyout "$cert_dir/tls.key" 2>/dev/null
+              chmod 755 "$cert_dir"
+              chmod 644 "$cert_dir/tls.crt" "$cert_dir/tls.key"
+              run_hardened -v "$cert_dir:/var/serving-cert:ro" --entrypoint nginx "$IMAGE_NAME" -t
               run_hardened --entrypoint test "$IMAGE_NAME" -s /opt/app-root/src/plugin-manifest.json
               run_hardened --entrypoint test "$IMAGE_NAME" -s /licenses/LICENSE
               # Apache-2.0 4(d) notices: a COPY that lost its --from=build would
