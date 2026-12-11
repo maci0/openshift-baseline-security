@@ -1,5 +1,5 @@
-# ubi9/go-toolset 1.26.6 (matches go.mod / Makefile GOTOOLCHAIN; bump digest with RH).
-# Base digest may ship a slightly older patch; GOTOOLCHAIN pins go1.26.6 for the
+# ubi9/go-toolset 1.26.12 (matches go.mod / Makefile GOTOOLCHAIN; bump digest with RH).
+# Base digest may ship a slightly older patch; GOTOOLCHAIN pins go1.26.12 for the
 # stdlib CVE floor (downloaded in the networked RUN, used offline at compile).
 # One version literal per Dockerfile: --build-arg VERSION overrides it, the
 # linker stamps it into the binary (`manager --version`), and the runtime stage
@@ -13,7 +13,7 @@ ARG SOURCE_DATE_EPOCH=0
 # Pulls the global VERSION above into this stage for the linker stamp.
 ARG VERSION
 # Pin the go.mod toolchain. Image Go may lag by a patch; never float to latest.
-ENV GOTOOLCHAIN=go1.26.6
+ENV GOTOOLCHAIN=go1.26.12
 # Hermetic locale/time for any toolchain step that consults them.
 # GOSUMDB must stay on so module downloads are checksum-verified (no ambient off).
 # GOFLAGS=-mod=readonly: refuse silent go.mod/go.sum edits (matches Makefile).
@@ -21,7 +21,7 @@ ENV TZ=UTC LC_ALL=C SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} GOSUMDB=sum.golang.or
 WORKDIR /opt/app-root/src
 COPY go.mod go.sum ./
 # Prefetch pinned toolchain + modules while network is available; verify sums.
-# go version forces the go1.26.6 toolchain into this layer for --network=none build.
+# go version forces the go1.26.12 toolchain into this layer for --network=none build.
 RUN go version && go mod download && go mod verify
 COPY api/ api/
 COPY cmd/ cmd/
