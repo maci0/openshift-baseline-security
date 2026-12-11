@@ -1,6 +1,6 @@
 {
   "name": "baseline-security-console-plugin",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "license": "Apache-2.0",
   "engines": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "clean": "rm -rf dist",
-    "check-node": "node -e \"const m=+process.versions.node.split('.')[0]; if(m!==22){console.error('Node 22 required (got '+process.versions.node+'; see .nvmrc / package.json engines)'); process.exit(1)}\"",
+    "check-node": "node -e \"const e=require('./package.json').engines.node; const m=+process.versions.node.split('.')[0]; const want=+(e.match(/>=\\s*(\\d+)/)||[])[1]; if(m!==want){console.error('Node '+want+' required (got '+process.versions.node+'; see .nvmrc / package.json engines: '+e+')'); process.exit(1)}\"",
     "build": "yarn check-node && yarn typecheck && yarn clean && NODE_ENV=production TZ=UTC LC_ALL=C SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} yarn ts-node node_modules/.bin/webpack && yarn licenses && yarn size && test -s dist/plugin-manifest.json && test -s dist/locales/en/plugin__baseline-security-console-plugin.json && test -s dist/THIRD-PARTY-NOTICES.txt && ls dist/plugin-entry*.min.js >/dev/null",
     "licenses": "yarn ts-node tools/attribution/generate.ts",
     "size": "yarn ts-node tools/size/check.ts",
@@ -50,7 +50,7 @@
     "ts-loader": "^9.5.4",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3",
-    "typescript-eslint": "8.69.0",
+    "typescript-eslint": "8.75.0",
     "victory-area": "37.3.6",
     "victory-axis": "37.3.6",
     "victory-bar": "37.3.6",
@@ -74,7 +74,7 @@
   },
   "consolePlugin": {
     "name": "baseline-security-console-plugin",
-    "version": "0.8.0",
+    "version": "0.9.0",
     "displayName": "Baseline Security",
     "description": "Cluster compliance baseline dashboard driven by the Compliance Operator.",
     "exposedModules": {
@@ -86,12 +86,13 @@
     }
   },
   "resolutions": {
-    "glob": "^13.0.6",
+    "glob": "^14.0.6",
     "test-exclude": "^8.0.0",
+    "test-exclude/minimatch": "^11.0.8",
     "uuid": "^11.1.1",
     "fast-uri": "^3.1.5",
     "brace-expansion": "^5.0.8",
-    "tar": "^7.5.21",
+    "tar": "^8.0.2",
     "js-yaml@^3.13.1": "^3.15.2",
     "qs": "^6.16.0",
     "undici": "^8.9.0"

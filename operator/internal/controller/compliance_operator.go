@@ -12,7 +12,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -246,7 +245,7 @@ func (r *ClusterBaselineReconciler) syncComplianceSubscriptionSource(
 		// transiently errors.
 		return nil
 	}
-	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	if err := r.retryOnConflict(ctx, func() error {
 		latest := u(subscriptionGVK)
 		if err := r.Get(ctx, types.NamespacedName{
 			Namespace: complianceNamespace, Name: complianceOperatorName,
@@ -341,7 +340,7 @@ func (r *ClusterBaselineReconciler) findComplianceOperatorCSV(ctx context.Contex
 		if err := r.List(ctx, cluster, opts...); err != nil {
 			if meta.IsNoMatchError(err) {
 				// CRD still present for namespaced list; only non-Succeeded local remains.
-				return localFallback, nil
+				return walkedBest(ctx, bestSucceeded, bestOther, localFallback, false), nil
 			}
 			return nil, fmt.Errorf("listing CSVs cluster-wide: %w", err)
 		}
@@ -354,7 +353,7 @@ func (r *ClusterBaselineReconciler) findComplianceOperatorCSV(ctx context.Contex
 		// or the next List would replay this page for as long as the reconcile
 		// deadline holds, and the page cap stops a walk the apiserver never ends.
 		if next == cont || page+1 >= csvListMaxPages {
-			return localFallback, nil
+			return walkedBest(ctx, bestSucceeded, bestOther, localFallback, true), nil
 		}
 		cont = next
 	}
@@ -365,6 +364,30 @@ func (r *ClusterBaselineReconciler) findComplianceOperatorCSV(ctx context.Contex
 		return localFallback, nil
 	}
 	return bestOther, nil
+}
+
+// walkedBest ranks the CSVs a cluster-wide walk produced the same way the
+// walk's normal-completion exit does, so an early exit answers the same
+// question as a full one. A Succeeded CSV folded in before the walk stopped is
+// the answer regardless of why it stopped; dropping it for the local-only
+// fallback would report a missing operator on a cluster that has one. A walk
+// that stopped without finding either is logged, since the result is then
+// indistinguishable from an operator that is genuinely not installed.
+func walkedBest(
+	ctx context.Context,
+	succeeded, other, localFallback *unstructured.Unstructured,
+	truncated bool,
+) *unstructured.Unstructured {
+	if succeeded != nil {
+		return succeeded
+	}
+	if localFallback != nil {
+		return localFallback
+	}
+	if truncated {
+		log.FromContext(ctx).Info("cluster-wide CSV walk stopped before the last page; no CSV found on what it read")
+	}
+	return other
 }
 
 // foldComplianceOperatorCSVs returns the newest compliance-operator CSV of each
@@ -483,6 +506,17 @@ func (r *ClusterBaselineReconciler) setComplianceOperatorReady(ctx context.Conte
 	if csvName == "" {
 		cb.Status.ComplianceOperatorVersion = ""
 		setCond(cb, r.now(), "ComplianceOperatorReady", metav1.ConditionFalse, "Installing", "installedCSV empty")
+		return nil
+	}
+	// status.installedCSV is a foreign Subscription field. A non-DNS-1123 value
+	// (a name-shaped path, a control character) must not reach the apiserver:
+	// a Get on it returns 400 rather than 404, so it would neither resolve nor
+	// be distinguishable from "not found" to the IsNotFound branch below, and
+	// the raw value would land unescaped in the condition message the console
+	// renders. Same rule as every other untrusted name the reconciler Gets.
+	if validK8sName(csvName) == "" {
+		cb.Status.ComplianceOperatorVersion = ""
+		setCond(cb, r.now(), "ComplianceOperatorReady", metav1.ConditionFalse, "Installing", "installedCSV not a resource name")
 		return nil
 	}
 

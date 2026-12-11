@@ -43,14 +43,13 @@ import {
   clusterBaselinePatchAccess,
   ClusterBaselineModel,
   ComplianceCheckResult,
-  DEFAULT_SCAN_SCHEDULE,
   profileTitle,
   ResultCounts,
   scanningDisabled,
   ScoreSnapshot,
   suiteFilterKey,
 } from '../models';
-import { isValidCron } from '../cron';
+import { effectiveSchedule, isValidCron } from '../cron';
 import {
   CHANGES_MAX_HEIGHT,
   DASHBOARD_CARD_MIN_WIDTH,
@@ -87,11 +86,13 @@ import BaselineNotConfigured from './BaselineNotConfigured';
 import { BaselineUnavailableSection } from './BaselineUnavailable';
 import LoadingCards from './LoadingCards';
 import ConsoleLink from './ConsoleLink';
+import ScanningDisabledHint from './ScanningDisabled';
 import { regionFocusProps, withDisabledTip } from './DisabledTip';
 import { ChunkError } from './ChunkError';
 import { useChunk } from './chunkLoad';
 import { useAutoDismiss } from './useAutoDismiss';
 import { useWaiverExpiryClock } from './useWaiverExpiryClock';
+import { AbsentValue, ScreenReaderOnly } from './ScreenReaderOnly';
 
 // Start the charts chunk as soon as this module evaluates (default tab), so
 // Victory download overlaps first paint of the score cards instead of waiting
@@ -135,7 +136,12 @@ const ClusterTimestamp: React.FC<{ value: string; locale?: string }> = ({
   return instant ? (
     <Timestamp date={instant} locale={locale} />
   ) : (
-    <span aria-label={t('Unknown')}>{value}</span>
+    // The raw string stays visible so a hand-edited status is readable, and
+    // the qualifier naming it unparseable is text for assistive technology only.
+    <>
+      <ScreenReaderOnly>{t('Unknown')}</ScreenReaderOnly>
+      <span>{value}</span>
+    </>
   );
 };
 
@@ -161,7 +167,10 @@ const DONUT_TEAL = 'var(--pf-t--global--color--nonstatus--teal--default)';
 // Inline editor for spec.schedule in the Details card, gated on patch permission.
 const ScheduleEditor: React.FC<{ baseline: ClusterBaseline }> = ({ baseline }) => {
   const { t } = useTranslation('plugin__baseline-security-console-plugin');
-  const current = (baseline.spec.schedule ?? '').trim() || DEFAULT_SCAN_SCHEDULE;
+  // effectiveSchedule, not String#trim: the value read back is the one the
+  // operator's normalizeAndParseSchedule sees, so a schedule the operator calls
+  // InvalidSchedule cannot render here as a healthy cron.
+  const current = effectiveSchedule(baseline.spec.schedule);
   const [editing, setEditing] = React.useState(false);
   const [value, setValue] = React.useState(current);
   const [busy, setBusy] = React.useState(false);
@@ -738,6 +747,11 @@ const Overview: React.FC<{
   // countable score (history stays short) but a second scan already compared.
   const hasPriorScan =
     !!baseline.status?.diffBaseScanTime || (baseline.status?.history?.length ?? 0) > 1;
+  // Score cards come from status rollups, which the operator writes only after
+  // a completed scan, so a bound-but-unscanned baseline has neither list.
+  const hasProfileScores =
+    (baseline.status?.profiles ?? []).length > 0 ||
+    (baseline.status?.tailoredProfiles ?? []).length > 0;
 
   // Compact score chip shown as a per-profile card action (built-in + tailored).
   const scoreLabel = (pScore: number | null) =>
@@ -828,8 +842,7 @@ const Overview: React.FC<{
           title={t('Scanning is disabled')}
           style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}
         >
-          {t('No profiles are selected. Enable a profile to resume scanning.')}{' '}
-          <ConsoleLink href="/baseline-security/profiles">{t('Go to Profiles')}</ConsoleLink>
+          <ScanningDisabledHint />
         </Alert>
       )}
       {degraded && (
@@ -1014,7 +1027,7 @@ const Overview: React.FC<{
                     />
                   ) : (
                     // Bare em dash is silent or read as "dash"; name the empty state.
-                    <span aria-label={t('Not scanned')}>—</span>
+                    <AbsentValue label={t('Not scanned')} />
                   )}
                 </DescriptionListDescription>
               </DescriptionListGroup>
@@ -1022,11 +1035,11 @@ const Overview: React.FC<{
                 <DescriptionListTerm>{t('Next scan')}</DescriptionListTerm>
                 <DescriptionListDescription>
                   {scanningDisabled(baseline) ? (
-                    <span aria-label={t('Scanning is disabled')}>—</span>
+                    <AbsentValue label={t('Scanning is disabled')} />
                   ) : baseline.status?.nextScanTime ? (
                     <ClusterTimestamp value={baseline.status.nextScanTime} locale={locale} />
                   ) : (
-                    <span aria-label={t('n/a')}>—</span>
+                    <AbsentValue label={t('n/a')} />
                   )}
                 </DescriptionListDescription>
               </DescriptionListGroup>
@@ -1183,25 +1196,46 @@ const Overview: React.FC<{
       </Gallery>
       {/* Per-profile score cards in their own row so they stay uniform height
           instead of stretching to match the tall donut/details/trend cards. */}
-      <Gallery
-        hasGutter
-        minWidths={{ default: SCORE_CARD_MIN_WIDTH }}
-        style={{ marginTop: 'var(--pf-t--global--spacer--md)' }}
-      >
-        {(baseline.status?.profiles ?? []).map((p) =>
-          scoreCard(p.key, t(profileTitle(p.key)), p, p.history),
-        )}
-        {(baseline.status?.tailoredProfiles ?? []).map((tp) =>
-          scoreCard(
-            `tp-${tp.name}`,
-            <>
-              {tp.name} <Label isCompact color="blue">{t('Tailored')}</Label>
-            </>,
-            tp,
-            tp.history,
-          ),
-        )}
-      </Gallery>
+      {hasProfileScores ? (
+        <Gallery
+          hasGutter
+          minWidths={{ default: SCORE_CARD_MIN_WIDTH }}
+          style={{ marginTop: 'var(--pf-t--global--spacer--md)' }}
+        >
+          {(baseline.status?.profiles ?? []).map((p) =>
+            scoreCard(p.key, t(profileTitle(p.key)), p, p.history),
+          )}
+          {(baseline.status?.tailoredProfiles ?? []).map((tp) =>
+            scoreCard(
+              `tp-${tp.name}`,
+              <>
+                {tp.name} <Label isCompact color="blue">{t('Tailored')}</Label>
+              </>,
+              tp,
+              tp.history,
+            ),
+          )}
+        </Gallery>
+      ) : (
+        // status.profiles stays empty until the first scan is tallied, so a
+        // baseline with profiles enabled and no completed scan left an empty
+        // gap where this row belongs, with nothing saying what was missing.
+        // Scanning-disabled baselines keep the alert above instead, which
+        // already names the fix.
+        !scanningDisabled(baseline) && (
+          <EmptyState
+            titleText={t('No profile scores yet')}
+            headingLevel="h2"
+            style={{ marginTop: 'var(--pf-t--global--spacer--lg)' }}
+          >
+            <EmptyStateBody>
+              {t(
+                'A score and breakdown per profile appear after a scan completes. Use Rescan now above to run one sooner.',
+              )}
+            </EmptyStateBody>
+          </EmptyState>
+        )
+      )}
     </PageSection>
   );
 };

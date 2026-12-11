@@ -20,7 +20,7 @@ Both halves must be green before a change lands. Neither runs the other's.
 ```sh
 make setup                                    # yarn install (plugin), then preflight
 make check                                    # preflight, both modules
-cd operator       && make test test-race lint  # + make fuzz before a release
+cd operator       && make test test-race lint verify  # + make fuzz before a release
 cd console-plugin && yarn lint && yarn lint:oxlint && yarn typecheck && yarn test
 ```
 
@@ -32,9 +32,14 @@ docker), and `console-plugin` `yarn ci`, the replica of the GHA
 `catalog` jobs have no local replica beyond `make -C operator bundle` and
 `make -C operator catalog-prepare` (both need docker); a Dockerfile, bundle, or
 CSV change should have run those first. The required `portability` job runs
-`gmake test` and `gmake lint-shell` on `macos-14`, so a change to `hack/*.sh`
-or to anything the suite drives has to stay portable to a host with no GNU
-coreutils; there is no local replica of it beyond the commands themselves.
+`gmake test`, `gmake lint-shell`, and the docker-free `verify` targets
+(`verify-crd`, `verify-csv-rbac`, `verify-csv-deploy`,
+`verify-monitoring-bundle`, `verify-bundle-static`, `verify-versions`,
+`verify-product-lockstep`) on `macos-15`; `verify-manifests` stays on the
+ubuntu lane because it needs a kustomize renderer. So a change to `hack/*.sh`,
+to `verify-versions`, or to anything the suite drives has to stay portable to a
+host with no GNU coreutils; there is no local replica of it beyond the commands
+themselves.
 Extended fuzzing and live-cluster e2e are
 scheduled or on-demand, never per-PR. `make help` at the root and in each
 module directory lists the rest. Human clone-to-PR path: `CONTRIBUTING.md`.
@@ -62,7 +67,9 @@ Cutting a release:
 3. `make -C operator bundle` (regenerates the CRD copy, runs every verify
    target, and validates the bundle in operator-sdk).
 4. `make -C operator RELEASE_GATE=1 verify-versions`, which fails if
-   `[Unreleased]` still has entries.
+   `[Unreleased]` still has entries, and which also fails if the section
+   promoted to `## [X.Y.Z]` ended up with no entry under it. A bump that ships
+   no change is not a release: leave the version where it is.
 5. Tag `vX.Y.Z`. `REQUIRE_GIT_TAGS=1` adds the tag's existence to the check.
    The release workflow runs both gates and the tagged commit's own
    `make -C operator test` plus the console plugin's `yarn typecheck` and
