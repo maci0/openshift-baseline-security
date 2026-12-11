@@ -43,6 +43,10 @@ depend on those tags.
 
 ## [Unreleased]
 
+### Security
+
+- Update the operator to Go 1.26.12 with patched OpenTelemetry and Go network modules, including CVE-2026-81870, CVE-2026-97044, and CVE-2026-97047.
+
 ## [0.9.0] - 2026-09-29
 
 ### Security
