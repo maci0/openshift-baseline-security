@@ -259,7 +259,7 @@ spec:
       expiresAt: "2099-01-01T00:00:00Z"
 EOF
     redact_clusterbaseline_dump "$out"
-    head -n 1 "$out" | grep -q '^apiVersion:' || {
+    head -n 1 "$out" | grep '^apiVersion:' >/dev/null || {
       echo "FAIL: first line of the dump was rewritten" >&2
       cat "$out" >&2
       exit 1
