@@ -1,4 +1,9 @@
-# OpenShift Baseline Security
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="OpenShift Baseline Security" width="480">
+  </picture>
+</h1>
 
 Baseline compliance scanning for a single OpenShift cluster, built on the
 Red Hat Compliance Operator, with results in the admin console.
