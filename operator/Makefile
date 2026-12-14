@@ -291,7 +291,7 @@ SHELLCHECK ?= shellcheck
 # Pin ruff like every other tool here (single source; never a floating latest).
 # The rule set is ../ruff.toml; lint-python fails if it is gone, rather than
 # letting ruff fall back to its default pyflakes-only set.
-RUFF_VERSION ?= 0.16.4
+RUFF_VERSION ?= 0.17.7
 # yamllint covers the hand-maintained YAML: the GitHub workflows, the kustomize
 # manifests, and the tool configs that are themselves YAML. Generated output is
 # excluded in ../.yamllint.yaml, not reformatted here. uvx is already a lint

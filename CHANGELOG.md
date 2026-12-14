@@ -48,6 +48,10 @@ depend on those tags.
 - Update the operator to Go 1.26.12 with patched OpenTelemetry and Go network modules, including CVE-2026-81870, CVE-2026-97044, and CVE-2026-97047.
 - Refresh audited console build dependencies, including the Glob fix for CVE-2026-137196.
 
+### Changed
+
+- `make lint` runs ruff 0.17.7, and CI installs uv through `astral-sh/setup-uv` v10.4.2.
+
 ## [0.9.0] - 2026-09-29
 
 ### Security
