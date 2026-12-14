@@ -35,7 +35,7 @@ jobs:
 
       # The release gate runs go vet and go test, so build with the toolchain
       # go.mod pins rather than whatever the runner image happens to ship.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: operator/go.mod
           cache-dependency-path: operator/go.sum
