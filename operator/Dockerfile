@@ -7,7 +7,7 @@
 # `ARG VERSION` so the global default reaches it; make verify-versions fails if
 # this line is ever duplicated.
 ARG VERSION=0.9.0
-FROM registry.access.redhat.com/ubi9/go-toolset@sha256:87df76b7a413e22ea68c47bf6543ad08137d8842eabfe8c35a40bd13fe59f2c2 AS build
+FROM registry.access.redhat.com/ubi9/go-toolset@sha256:c789b3c990cffaea55fed05bbcbb878d678d59cb3cb0c2e679c7e39430add291 AS build
 # BuildKit special-case ARG: clamps image/layer timestamps when passed by the client.
 ARG SOURCE_DATE_EPOCH=0
 # Pulls the global VERSION above into this stage for the linker stamp.
