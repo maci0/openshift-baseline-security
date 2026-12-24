@@ -70,7 +70,7 @@
     "victory-zoom-container": "37.3.6",
     "webpack": "^5.110.1",
     "webpack-cli": "7.2.1",
-    "webpack-dev-server": "^6.0.0"
+    "webpack-dev-server": "^6.2.1"
   },
   "consolePlugin": {
     "name": "baseline-security-console-plugin",
